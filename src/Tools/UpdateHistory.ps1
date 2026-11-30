@@ -10,6 +10,15 @@
 # ── Version history ────────────────────────────────────────────────────────────
 $Script:IH_History = @(
     @{
+        Version = '0.50.0'
+        Date    = '2026-11-30'
+        Changes = @(
+            'Group Manager has an Add missing, remove disabled mode for keeping a group such as a students backup group up to date. It adds the users you pick, removes members whose account is disabled, and keeps every enabled member and owner'
+            'Group Manager can add the members of another group, nested groups included, to the users you pick. Disabled accounts are skipped and are no longer offered in its user lists'
+            'Group Manager and Bulk Licences can pick users by office, like Team Editor and Teams Provisioning'
+        )
+    }
+    @{
         Version = '0.49.0'
         Date    = '2026-11-20'
         Changes = @(
