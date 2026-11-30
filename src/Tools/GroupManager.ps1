@@ -5,6 +5,7 @@ $Script:GM_Plan=@()
 $Script:GM_Busy=$false
 $Script:GM_Timer=$null
 $Script:GM_GroupTimer=$null
+$Script:GM_SourceTimer=$null
 $Script:GM_Snapshot=$null
 
 function Invalidate-GmPlan {
@@ -22,16 +23,48 @@ function Set-GmBusy {
     $Script:GM_UI.Apply.IsEnabled=$false
 }
 
-function Update-GmGroups {
-    $filter=$Script:GM_UI.Search.Text.Trim()
-    $Script:GM_UI.Groups.ItemsSource=@($Script:GM_Groups | Where-Object { -not $filter -or $_.displayName.IndexOf($filter,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.id -eq $filter } | Sort-Object displayName)
+function Find-GmGroups {
+    param([string]$Filter)
+    $Filter=$Filter.Trim()
+    @($Script:GM_Groups | Where-Object { -not $Filter -or $_.displayName.IndexOf($Filter,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.id -eq $Filter } | Sort-Object displayName)
+}
+
+function Update-GmGroups { $Script:GM_UI.Groups.ItemsSource=@(Find-GmGroups $Script:GM_UI.Search.Text) }
+function Update-GmSourceGroups { $Script:GM_UI.SourceGroups.ItemsSource=@(Find-GmGroups $Script:GM_UI.SourceSearch.Text) }
+
+# Adds the enabled users in another group (nested groups included) to the desired users.
+function Start-GmSourceAdd {
+    $source=$Script:GM_UI.SourceGroups.SelectedItem
+    if ($Script:GM_Busy -or -not $source) { return }
+    Stop-EtbAsyncWork $Script:GM_SourceTimer
+    if ($Script:DemoMode) {
+        Complete-GmSourceAdd @{ Name=$source.displayName; Ids=@($Script:Demo_Users | Where-Object department -ne 'Staff' | ForEach-Object id) }
+        return
+    }
+    $Script:GM_UI.Status.Text="Reading members of $($source.displayName)…"
+    $Script:GM_SourceTimer=Start-AsyncWork -Vars @{ GroupId=$source.id } -RefSeed @{ Name=$source.displayName } -Script {
+        $Ref['Ids']=@(Get-EtbGraphCollection -Uri "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMembers?`$select=id&`$top=999" -Headers @{ Authorization="Bearer $Token" } | ForEach-Object id)
+    } -OnComplete { param($ref); Complete-GmSourceAdd $ref }
+}
+
+function Complete-GmSourceAdd {
+    param($Ref)
+    if ($Ref.Error) { $Script:GM_UI.Status.Text="Could not read the members of $($Ref.Name): $($Ref.Error)"; return }
+    $ids=[Collections.Generic.HashSet[string]]::new([string[]]@($Ref.Ids),[StringComparer]::OrdinalIgnoreCase)
+    $users=@($Script:GM_Roster.Users | Where-Object { $ids.Contains($_.id) })
+    Add-EtbRosterUsers $Script:GM_Roster $users
+    $Script:GM_UI.Status.Text="$($users.Count) enabled users from $($Ref.Name) are now in the desired users; $($ids.Count-$users.Count) disabled accounts, devices or nested groups skipped. Choose the group to update, then Preview."
 }
 
 function Start-GmUsers {
     if ($Script:DemoMode) { Complete-GmUsers } else { Request-EtbUsers -OnReady 'Complete-GmUsers' }
     if ($Script:DemoMode) {
-        $Script:GM_Groups=@([pscustomobject]@{ id='demo-group'; displayName='Year 7 resources'; groupTypes=@(); securityEnabled=$true; mailEnabled=$false; isAssignableToRole=$false; onPremisesSyncEnabled=$false })
-        Update-GmGroups; return
+        $Script:GM_Groups=@(
+            [pscustomobject]@{ id='demo-group'; displayName='Year 7 resources'; groupTypes=@(); securityEnabled=$true; mailEnabled=$false; isAssignableToRole=$false; onPremisesSyncEnabled=$false }
+            [pscustomobject]@{ id='demo-backup'; displayName='Students backup'; groupTypes=@(); securityEnabled=$true; mailEnabled=$false; isAssignableToRole=$false; onPremisesSyncEnabled=$false }
+            [pscustomobject]@{ id='demo-students'; displayName='All students'; groupTypes=@('DynamicMembership'); securityEnabled=$true; mailEnabled=$false; isAssignableToRole=$false; onPremisesSyncEnabled=$false }
+        )
+        Update-GmGroups; Update-GmSourceGroups; return
     }
     $Script:GM_UI.Status.Text='Loading groups…'
     $Script:GM_GroupTimer=Start-AsyncWork -Script {
@@ -40,7 +73,7 @@ function Start-GmUsers {
         param($ref)
         if ($ref.Error) { $Script:GM_UI.Status.Text="Groups unavailable: $($ref.Error)"; return }
         $Script:GM_Groups=@($ref.Groups)
-        Update-GmGroups
+        Update-GmGroups; Update-GmSourceGroups
         $Script:GM_UI.Status.Text='Groups loaded. Synced, dynamic and privileged groups cannot be changed here.'
     }
 }
@@ -146,7 +179,7 @@ $Script:GmXaml = @'
   <Grid.Resources></Grid.Resources><Grid.ColumnDefinitions><ColumnDefinition Width="290"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <ContentControl x:Name="GmRoster"/>
   <Grid Grid.Column="1" Margin="16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel x:Name="GmEditor"><TextBlock Text="Find an existing group" Foreground="#7878A0" Margin="0,0,0,6"/><TextBox x:Name="GmSearch" AutomationProperties.Name="Search groups by name or ID"/><ComboBox x:Name="GmGroups" DisplayMemberPath="displayName" Style="{StaticResource EtbPopulationCombo}" Margin="0,8,0,12" AutomationProperties.Name="Existing group"/><WrapPanel><ComboBox x:Name="GmMode" Width="240" Style="{StaticResource EtbPopulationCombo}" Margin="0,0,12,8" AutomationProperties.Name="Membership comparison mode"/><Button x:Name="GmPreview" Content="Preview" Style="{StaticResource EtbAction}"/></WrapPanel></StackPanel>
+    <StackPanel x:Name="GmEditor"><TextBlock Text="Find an existing group" Foreground="#7878A0" Margin="0,0,0,6"/><TextBox x:Name="GmSearch" AutomationProperties.Name="Search groups by name or ID"/><ComboBox x:Name="GmGroups" DisplayMemberPath="displayName" Style="{StaticResource EtbPopulationCombo}" Margin="0,8,0,12" AutomationProperties.Name="Existing group"/><TextBlock Text="Add the enabled members of another group to the desired users (optional)" Foreground="#7878A0" Margin="0,0,0,6"/><TextBox x:Name="GmSourceSearch" AutomationProperties.Name="Search for a group to copy members from"/><Grid Margin="0,8,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><ComboBox x:Name="GmSourceGroups" DisplayMemberPath="displayName" Style="{StaticResource EtbPopulationCombo}" AutomationProperties.Name="Group to copy members from"/><Button x:Name="GmAddSource" Grid.Column="1" Content="Add its members" Style="{StaticResource EtbAction}" Margin="8,0,0,0"/></Grid><WrapPanel><ComboBox x:Name="GmMode" Width="240" Style="{StaticResource EtbPopulationCombo}" Margin="0,0,12,8" AutomationProperties.Name="Membership comparison mode"/><Button x:Name="GmPreview" Content="Preview" Style="{StaticResource EtbAction}"/></WrapPanel></StackPanel>
     <TextBlock x:Name="GmStatus" Grid.Row="1" Foreground="#7878A0" TextWrapping="Wrap" Margin="0,0,0,12"/>
     <DataGrid x:Name="GmGrid" Grid.Row="2" AutoGenerateColumns="False" IsReadOnly="True" RowStyle="{StaticResource DgRow}" CellStyle="{StaticResource DgCell}"><DataGrid.Columns><DataGridTextColumn Header="User" Binding="{Binding Target}" Width="2*"/><DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="80"/><DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="100"/><DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="2*"/></DataGrid.Columns></DataGrid>
     <WrapPanel Grid.Row="3" Margin="0,12,0,0"><Button x:Name="GmApply" Content="Apply plan" Style="{StaticResource EtbAction}" IsEnabled="False"/><Button x:Name="GmExport" Content="Export plan / results" Style="{StaticResource EtbAction}"/></WrapPanel>
@@ -158,23 +191,27 @@ function Initialize-GroupManagerTool {
     $reader=[Xml.XmlReader]::Create([IO.StringReader]::new((Invoke-ThemeXaml $Script:GmXaml)))
     try { $panel=[Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Close() }
     $Script:GM_UI=@{}
-    foreach ($key in 'Roster','Editor','Search','Groups','Mode','Preview','Status','Grid','Apply','Export') { $Script:GM_UI[$key]=$panel.FindName("Gm$key") }
+    foreach ($key in 'Roster','Editor','Search','Groups','SourceSearch','SourceGroups','AddSource','Mode','Preview','Status','Grid','Apply','Export') { $Script:GM_UI[$key]=$panel.FindName("Gm$key") }
     $Script:GM_Roster=Initialize-EtbRoster 'Invalidate-GmPlan'
     $Script:GM_UI.Roster.Content=$Script:GM_Roster.Panel
     $Script:GM_UI.Mode.ItemsSource=@('Add missing','Add missing, remove disabled','Match user roster'); $Script:GM_UI.Mode.SelectedIndex=0
     $Script:GM_UI.Search.Add_TextChanged({ Invoke-EtbDebounced -Key 'GM_Search' -Command 'Update-GmGroups' })
     $Script:GM_UI.Groups.Add_SelectionChanged({ Invalidate-GmPlan })
+    $Script:GM_UI.SourceSearch.Add_TextChanged({ Invoke-EtbDebounced -Key 'GM_SourceSearch' -Command 'Update-GmSourceGroups' })
+    $Script:GM_UI.AddSource.Add_Click({
+        try { Start-GmSourceAdd } catch { Write-Log "GM source group error: $_" 'ERROR' }
+    })
     $Script:GM_UI.Mode.Add_SelectionChanged({ Invalidate-GmPlan })
     $Script:GM_UI.Preview.Add_Click({ Start-GmPreview })
     $Script:GM_UI.Apply.Add_Click({ Start-GmApply })
     $Script:GM_UI.Export.Add_Click({ Export-EtbRows $Script:GM_Plan 'group-membership' })
     Register-ConnectCallback 'Start-GmUsers'
     $Script:ResetCallbacks.Add({
-        Stop-EtbAsyncWork $Script:GM_Timer; Stop-EtbAsyncWork $Script:GM_GroupTimer
+        Stop-EtbAsyncWork $Script:GM_Timer; Stop-EtbAsyncWork $Script:GM_GroupTimer; Stop-EtbAsyncWork $Script:GM_SourceTimer
         Set-GmBusy $false; $Script:GM_Roster.Rows.Clear(); $Script:GM_Roster.Users=@(); $Script:GM_Roster.ImportError=$false
         $Script:GM_Roster.UI.Count.Text='0 selected users'; $Script:GM_Roster.UI.Status.Text='Connect to load users.'; $Script:GM_Roster.UI.Search.Text=''
         $Script:GM_Roster.UI.Matches.ItemsSource=@(); $Script:GM_Roster.UI.Years.ItemsSource=@(); $Script:GM_Roster.UI.Departments.ItemsSource=@(); $Script:GM_Roster.UI.Offices.ItemsSource=@(); $Script:GM_Roster.UI.JobTitles.ItemsSource=@(); $Script:GM_Roster.Panel.IsEnabled=$false
-        $Script:GM_Groups=@(); $Script:GM_UI.Groups.ItemsSource=@(); Invalidate-GmPlan
+        $Script:GM_Groups=@(); $Script:GM_UI.Groups.ItemsSource=@(); $Script:GM_UI.SourceGroups.ItemsSource=@(); Invalidate-GmPlan
     })
     Invalidate-GmPlan
     return $panel
