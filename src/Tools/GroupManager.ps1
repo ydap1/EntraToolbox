@@ -47,7 +47,8 @@ function Start-GmUsers {
 
 function Complete-GmUsers {
     if (-not $Script:DemoMode -and $Script:UserCache.Error) { $Script:GM_UI.Status.Text="Users unavailable: $($Script:UserCache.Error)"; return }
-    Set-EtbRosterUsers $Script:GM_Roster $(if ($Script:DemoMode) { @($Script:Demo_Users) } else { @($Script:UserCache.Users) })
+    # Disabled accounts are never offered, so they are never added and roster matching removes them.
+    Set-EtbRosterUsers $Script:GM_Roster @($(if ($Script:DemoMode) { $Script:Demo_Users } else { $Script:UserCache.Users }) | Where-Object accountEnabled)
 }
 
 function Start-GmPreview {
@@ -61,7 +62,8 @@ function Start-GmPreview {
     $desired=@($Script:GM_Roster.Rows)
     $Script:GM_UI.Status.Text='Reading current members and owners…'
     if ($Script:DemoMode) {
-        $snapshot=@{ Group=$group; Members=@($Script:Demo_Users | Select-Object -First 4); Owners=@($Script:Demo_Users | Select-Object -First 1) }
+        $leaver=[pscustomobject]@{ id='demo-leaver'; displayName='Former Pupil'; userPrincipalName='former.pupil@contoso.sch.uk'; accountEnabled=$false }
+        $snapshot=@{ Group=$group; Members=@(@($Script:Demo_Users | Select-Object -First 4) + $leaver); Owners=@($Script:Demo_Users | Select-Object -First 1) }
         Complete-GmPreview @{ Snapshot=$snapshot; Desired=$desired; Mode=$mode; Plan=@(Get-GmPlan $snapshot.Members $desired $snapshot.Owners $mode) }
         return
     }
@@ -144,7 +146,7 @@ $Script:GmXaml = @'
   <Grid.Resources></Grid.Resources><Grid.ColumnDefinitions><ColumnDefinition Width="290"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <ContentControl x:Name="GmRoster"/>
   <Grid Grid.Column="1" Margin="16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel x:Name="GmEditor"><TextBlock Text="Find an existing group" Foreground="#7878A0" Margin="0,0,0,6"/><TextBox x:Name="GmSearch" AutomationProperties.Name="Search groups by name or ID"/><ComboBox x:Name="GmGroups" DisplayMemberPath="displayName" Style="{StaticResource EtbPopulationCombo}" Margin="0,8,0,12" AutomationProperties.Name="Existing group"/><WrapPanel><ComboBox x:Name="GmMode" Width="180" Style="{StaticResource EtbPopulationCombo}" Margin="0,0,12,8" AutomationProperties.Name="Membership comparison mode"/><Button x:Name="GmPreview" Content="Preview" Style="{StaticResource EtbAction}"/></WrapPanel></StackPanel>
+    <StackPanel x:Name="GmEditor"><TextBlock Text="Find an existing group" Foreground="#7878A0" Margin="0,0,0,6"/><TextBox x:Name="GmSearch" AutomationProperties.Name="Search groups by name or ID"/><ComboBox x:Name="GmGroups" DisplayMemberPath="displayName" Style="{StaticResource EtbPopulationCombo}" Margin="0,8,0,12" AutomationProperties.Name="Existing group"/><WrapPanel><ComboBox x:Name="GmMode" Width="240" Style="{StaticResource EtbPopulationCombo}" Margin="0,0,12,8" AutomationProperties.Name="Membership comparison mode"/><Button x:Name="GmPreview" Content="Preview" Style="{StaticResource EtbAction}"/></WrapPanel></StackPanel>
     <TextBlock x:Name="GmStatus" Grid.Row="1" Foreground="#7878A0" TextWrapping="Wrap" Margin="0,0,0,12"/>
     <DataGrid x:Name="GmGrid" Grid.Row="2" AutoGenerateColumns="False" IsReadOnly="True" RowStyle="{StaticResource DgRow}" CellStyle="{StaticResource DgCell}"><DataGrid.Columns><DataGridTextColumn Header="User" Binding="{Binding Target}" Width="2*"/><DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="80"/><DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="100"/><DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="2*"/></DataGrid.Columns></DataGrid>
     <WrapPanel Grid.Row="3" Margin="0,12,0,0"><Button x:Name="GmApply" Content="Apply plan" Style="{StaticResource EtbAction}" IsEnabled="False"/><Button x:Name="GmExport" Content="Export plan / results" Style="{StaticResource EtbAction}"/></WrapPanel>
@@ -159,7 +161,7 @@ function Initialize-GroupManagerTool {
     foreach ($key in 'Roster','Editor','Search','Groups','Mode','Preview','Status','Grid','Apply','Export') { $Script:GM_UI[$key]=$panel.FindName("Gm$key") }
     $Script:GM_Roster=Initialize-EtbRoster 'Invalidate-GmPlan'
     $Script:GM_UI.Roster.Content=$Script:GM_Roster.Panel
-    $Script:GM_UI.Mode.ItemsSource=@('Add missing','Match user roster'); $Script:GM_UI.Mode.SelectedIndex=0
+    $Script:GM_UI.Mode.ItemsSource=@('Add missing','Add missing, remove disabled','Match user roster'); $Script:GM_UI.Mode.SelectedIndex=0
     $Script:GM_UI.Search.Add_TextChanged({ Invoke-EtbDebounced -Key 'GM_Search' -Command 'Update-GmGroups' })
     $Script:GM_UI.Groups.Add_SelectionChanged({ Invalidate-GmPlan })
     $Script:GM_UI.Mode.Add_SelectionChanged({ Invalidate-GmPlan })

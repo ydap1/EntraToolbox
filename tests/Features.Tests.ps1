@@ -89,6 +89,7 @@ try {
         }
         $snapshot=Get-GmSnapshot g @{}
         Assert ($snapshot.Members.Count -eq 1 -and $snapshot.Members[0].id -eq 'u' -and -not @($paths | Where-Object { $_ -match '/microsoft.graph.user' }).Count) 'group previews filter users from direct membership reads without an eventual-index cast'
+        Assert ($paths[0] -match '/members\?\$select=[^&]*accountEnabled') 'group previews read whether each member account is enabled'
     }
     $members = @(@{ id='owner'; userPrincipalName='owner@school.test' }, @{ id='old'; userPrincipalName='old@school.test' })
     $desired = @(@{ id='new'; userPrincipalName='new@school.test' })
@@ -96,6 +97,10 @@ try {
     $plan = @(Get-GmPlan $members $desired $owners 'Match user roster')
     Assert (@($plan | Where-Object Action -eq 'Remove')[0].Id -eq 'old' -and @($plan | Where-Object Id -eq 'owner')[0].Action -eq 'Keep') 'roster matching preserves owners and removes only surplus users'
     Assert (@(Get-GmPlan $members $desired $owners 'Add missing' | Where-Object Action -eq 'Remove').Count -eq 0) 'add-missing mode never removes members'
+    $withLeavers = @($members) + @(@{ id='leaver'; userPrincipalName='leaver@school.test'; accountEnabled=$false }, @{ id='leftowner'; userPrincipalName='leftowner@school.test'; accountEnabled=$false })
+    $actions = @{}
+    foreach ($row in Get-GmPlan $withLeavers $desired @(@{ id='owner' }, @{ id='leftowner' }) 'Add missing, remove disabled') { $actions[$row.Id] = $row.Action }
+    Assert ($actions.new -eq 'Add' -and $actions.old -eq 'Keep' -and $actions.leaver -eq 'Remove' -and $actions.leftowner -eq 'Keep' -and $actions.owner -eq 'Keep') 'remove-disabled mode adds missing users and removes only disabled non-owner members'
     foreach ($type in 'Dynamic','Synced','Role','Mail') {
         $group=@{ id='g'; securityEnabled=$true; mailEnabled=$false; groupTypes=@() }
         switch ($type) { Dynamic { $group.groupTypes=@('DynamicMembership') }; Synced { $group.onPremisesSyncEnabled=$true }; Role { $group.isAssignableToRole=$true }; Mail { $group.mailEnabled=$true } }

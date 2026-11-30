@@ -1386,7 +1386,7 @@ function Show-MainWindow {
         @{ Type = 'tool'; Name = 'BulkUpn';     Title = 'Bulk UPN Change';      Desc = 'Move users to a different verified domain'; Icon = 0xE715 }
         @{ Type = 'tool'; Name = 'ImmutableId'; Title = 'Immutable ID';         Desc = 'Assign immutable ID to user'; Icon = 0xE8EC }
         @{ Type = 'cat'; Label = 'Groups & Teams' }
-        @{ Type = 'tool'; Name = 'GroupManager'; Title = 'Group Manager'; Desc = 'Compare an existing group with a user roster and review membership changes'; Icon = 0xF168 }
+        @{ Type = 'tool'; Name = 'GroupManager'; Title = 'Group Manager'; Desc = 'Edit an existing security or Microsoft 365 group: add missing users, remove disabled ones'; Icon = 0xF168 }
         @{ Type = 'tool'; Name = 'GroupCopy';   Title = 'Group Copy';           Desc = 'Copy memberships from one user to another'; Icon = 0xE8C8 }
         @{ Type = 'tool'; Name = 'SecurityGroup'; Title = 'Security Group Creator'; Desc = 'Create a security group from year groups, departments, individual users or CSV'; Icon = 0xE902 }
         @{ Type = 'tool'; Name = 'Teams';        Title = 'Teams Provisioning';  Desc = 'Create Teams from year groups, departments or individual users'; Icon = 0xE8F2 }

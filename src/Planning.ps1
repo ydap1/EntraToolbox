@@ -33,7 +33,7 @@ function Assert-GmEditableGroup {
 }
 
 function Get-GmPlan {
-    param([object[]]$Current, [object[]]$Desired, [object[]]$Owners, [ValidateSet('Add missing','Match user roster')][string]$Mode)
+    param([object[]]$Current, [object[]]$Desired, [object[]]$Owners, [ValidateSet('Add missing','Add missing, remove disabled','Match user roster')][string]$Mode)
     $wanted=@{}; $existing=@{}; $ownerIds=@{}
     foreach ($u in $Desired) { if ($u.id) { $wanted[$u.id]=$u } }
     foreach ($u in $Current) { if ($u.id) { $existing[$u.id]=$u } }
@@ -45,8 +45,10 @@ function Get-GmPlan {
     foreach ($id in $existing.Keys | Sort-Object) {
         if ($wanted.ContainsKey($id)) { continue }
         $u=$existing[$id]
-        $remove = $Mode -eq 'Match user roster' -and -not $ownerIds.ContainsKey($id)
-        [pscustomobject]@{ Id=$id; Target=$u.userPrincipalName; Action= $(if ($remove) { 'Remove' } else { 'Keep' }); Result='Preview'; Detail= $(if ($ownerIds.ContainsKey($id)) { 'Owner preserved.' } else { '' }) }
+        # Only an explicitly disabled account counts as a leaver; enabled members stay.
+        $disabled = $u.accountEnabled -eq $false
+        $remove = -not $ownerIds.ContainsKey($id) -and ($Mode -eq 'Match user roster' -or ($Mode -eq 'Add missing, remove disabled' -and $disabled))
+        [pscustomobject]@{ Id=$id; Target=$u.userPrincipalName; Action= $(if ($remove) { 'Remove' } else { 'Keep' }); Result='Preview'; Detail= $(if ($ownerIds.ContainsKey($id)) { 'Owner preserved.' } elseif ($disabled) { 'Account disabled.' } else { '' }) }
     }
 }
 
@@ -71,7 +73,7 @@ function Get-GmSnapshot {
     $group = Invoke-RestMethod -Uri ($base + '?$select=id,displayName,groupTypes,securityEnabled,mailEnabled,isAssignableToRole,onPremisesSyncEnabled') -Headers $Headers
     Assert-GmEditableGroup $group
     # Read the direct collection instead of a cast query backed by an eventual index.
-    $members = @(Get-EtbGraphCollection -Uri ($base + '/members?$select=id,displayName,userPrincipalName&$top=999') -Headers $Headers | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.user' })
+    $members = @(Get-EtbGraphCollection -Uri ($base + '/members?$select=id,displayName,userPrincipalName,accountEnabled&$top=999') -Headers $Headers | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.user' })
     $owners = @(Get-EtbGraphCollection -Uri ($base + '/owners?$select=id&$top=999') -Headers $Headers)
     @{ Group=$group; Members=$members; Owners=$owners }
 }
